@@ -1,15 +1,34 @@
 # Agent Guide
 
+<!-- fx:begin workspace-context -->
+## Workspace context
+
+This repository is a shared Go package library for the agent-clis family.
+Canonical workspace hub: [agent-clis-workspace](https://github.com/AngelMsger/agent-clis-workspace).
+
+If no parent workspace `AGENTS.md` (marked `fx:derived`) is active in this session, discover workspace rules in order:
+
+1. **Sibling hub checkout** (cloud or multi-repo workspace): if `agent-clis-workspace` is mounted alongside this repository (for example `../agent-clis-workspace`), read `AGENTS.md`, `docs/agent-facing-cli-best-practices.md`, `docs/building-an-agent-facing-cli.md` directly from it. If mounted under another name, identify the hub by its Git remote.
+2. **Remote hub or standalone guardrail**: if the local rules are unavailable and network or code-host access is available, consult [agent-clis-workspace](https://github.com/AngelMsger/agent-clis-workspace) (`AGENTS.md`, `docs/agent-facing-cli-best-practices.md`, `docs/building-an-agent-facing-cli.md`) before changing cross-repository contracts; when working offline without sibling repositories, report any unverified cross-repository alignment scope in the handoff.
+
+Standalone invariants:
+- Keep maintained documentation, code comments, and commits in English.
+- Fix shared kit packages in agent-cli-kit rather than local copies or go.mod replace directives.
+- Preserve family stdout/stderr separation, list and error envelopes, exit codes, --dry-run, read-only posture, and Skill sync contracts.
+<!-- fx:end workspace-context -->
+
 This file is the canonical instruction source for coding agents working in
 `agent-cli-kit`.
 
 ## What this is
 
 Shared Go packages used by every CLI in the AngelMsger family. A change here
-reaches all eight CLIs at once, so it is reviewed as a change to all of them.
-The family's design principles and documentation live in
-[agent-clis-workspace](https://github.com/AngelMsger/agent-clis-workspace); this
-repository holds code.
+reaches every family CLI at once, so it is reviewed as a change to all of them.
+Workspace governance, sibling inventories, and long-form design principles live
+in [agent-clis-workspace](https://github.com/AngelMsger/agent-clis-workspace);
+this repository holds the shared packages plus the concise, version-matched
+[`docs/cli-contract.md`](docs/cli-contract.md) digest distributed inside the Go
+module for standalone and offline coding agents.
 
 ## Ground rules
 
