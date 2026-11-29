@@ -1,14 +1,15 @@
 # agent-cli-kit
 
-Shared Go packages for the AngelMsger CLI family: jira-cli, confluence-cli,
-bitbucket-cli, jenkins-cli, prometheus-cli, openobserve-cli, wecom-calendar-cli
-and wecom-channel-cli. Each CLI used to carry its own copy of these packages, and
-the copies drifted. The kit keeps one copy, so a fix such as the macOS keychain
-probe lands once.
+Shared Go packages for the AngelMsger CLI family. Each CLI used to carry its own
+copy of these packages, and the copies drifted. The kit keeps one copy, so a fix
+such as the macOS keychain probe lands once.
 
-The kit holds code only. The family's principles and rules for building CLIs
-that work well for both people and agents live in
-[agent-clis-workspace](https://github.com/AngelMsger/agent-clis-workspace).
+Workspace governance, the full repository inventory, and long-form design
+principles live in
+[agent-clis-workspace](https://github.com/AngelMsger/agent-clis-workspace). For
+standalone or offline coding agents working inside a pinned CLI checkout,
+[`docs/cli-contract.md`](docs/cli-contract.md) summarizes the kit-coupled CLI
+and wire contracts shipped with this module version.
 
 ```sh
 go get github.com/angelmsger/agent-cli-kit@latest

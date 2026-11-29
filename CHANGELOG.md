@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-11-29
+
+### Added
+
+- `docs/cli-contract.md`: concise, version-matched family CLI and wire contract
+  digest distributed inside the Go module so standalone and offline coding
+  agents can read kit-coupled rules directly from the module cache.
+
 ## [0.9.0] - 2026-11-06
 
 ### Added
