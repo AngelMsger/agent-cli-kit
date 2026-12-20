@@ -1,11 +1,8 @@
-//go:build !darwin
+//go:build !darwin && !windows && !((dragonfly && cgo) || (freebsd && cgo) || linux || netbsd || openbsd)
 
 package credstore
 
-// probeKeychain is macOS-specific: only the macOS Security framework answers a
-// missing keychain with a modal dialog rather than an error (see
-// available_darwin.go). The Windows Credential Manager and the Linux Secret
-// Service both fail cleanly, so the store attempts them directly. A failed
-// write only falls back when the account can be confirmed absent.
-// A var, not a func, so tests can substitute it (matching available_darwin.go).
-var probeKeychain = func() bool { return true }
+// probeKeychain reports unavailable on platforms where go-keyring has no OS
+// keychain implementation (ErrUnsupportedPlatform), routing straight to the
+// protected file fallback.
+var probeKeychain = func() (keychainState, error) { return keychainUnavailable, nil }

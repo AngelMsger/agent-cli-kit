@@ -30,10 +30,10 @@ import (
 // Note this reports EXISTENCE, not unlockedness — a locked keychain still
 // exists, and go-keyring's own error handling covers that case (macOS prompts
 // to unlock, which is expected and non-destructive).
-var probeKeychain = func() bool {
+var probeKeychain = func() (keychainState, error) {
 	out, err := exec.Command("/usr/bin/security", "default-keychain").Output()
-	if err != nil {
-		return false
+	if err != nil || strings.TrimSpace(string(out)) == "" {
+		return keychainUnavailable, nil
 	}
-	return strings.TrimSpace(string(out)) != ""
+	return keychainAvailable, nil
 }

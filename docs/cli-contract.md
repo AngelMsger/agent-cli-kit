@@ -95,6 +95,14 @@ release authorization, and long-form architecture guides stay in
   exception).
 - Handle `*credstore.PartialSaveError`, `*credstore.StoreAccessError`, and
   `Delete` failures honestly without echoing raw OS keychain diagnostics.
+  `credstore` probes macOS for a default keychain and Linux/Unix for an existing
+  D-Bus session with a Freedesktop Secret Service `login` or `default`
+  collection before falling back to the `0600` credentials file, while still
+  surfacing `*credstore.StoreAccessError` when a configured bus or keychain is
+  blocked. Tests that run against `credstore.NewStore` should call
+  `credstore.MockInit` / `credstore.MockInitWithError` (or supply a `Backend`
+  via `credstore.NewStoreWithBackend`) so they bypass platform availability
+  probes deterministically.
 
 ## 6. Discoverability and companion Skill (`skill`)
 

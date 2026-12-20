@@ -64,9 +64,13 @@ func (l Lookup) Err() error {
 // and then the file, and reports what each backend answered.
 func (s *Store) Lookup(account string) Lookup {
 	var l Lookup
-	if !s.useKeychain() {
+	state, probeErr := s.checkKeychain()
+	switch state {
+	case keychainUnavailable:
 		l.Keychain = Skipped
-	} else {
+	case keychainInaccessible:
+		l.Keychain, l.KeychainErr = Failed, probeErr
+	case keychainAvailable:
 		secret, err := s.keyring.Get(s.service, account)
 		switch {
 		case err == nil:

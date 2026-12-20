@@ -73,8 +73,16 @@ func (s *stubKeyring) Delete(service, account string) error {
 // newTestStore returns a store over stub whose availability probe answers
 // available, as NewStore's would on a host with or without a default keychain.
 func newTestStore(dir string, stub Backend, available bool) *Store {
+	state := keychainUnavailable
+	if available {
+		state = keychainAvailable
+	}
+	return newTestStoreWithState(dir, stub, state, nil)
+}
+
+func newTestStoreWithState(dir string, stub Backend, state keychainState, probeErr error) *Store {
 	s := NewStoreWithBackend(dir, testService, stub)
-	s.probe = func() bool { return available }
+	s.probe = func() (keychainState, error) { return state, probeErr }
 	return s
 }
 
@@ -161,6 +169,54 @@ func TestInaccessibleKeychainReportsAccessError(t *testing.T) {
 	}
 }
 
+// When the availability probe itself reports that a configured OS keychain or
+// session bus is inaccessible (e.g. blocked by a sandbox), Store must neither
+// reach the backend nor silently fall back on Save or hide failures on Load/Delete.
+func TestInaccessibleProbeRefusesFallbackWithoutTouchingBackend(t *testing.T) {
+	dir := t.TempDir()
+	stub := newStub(nil)
+	probeErr := errors.New("bus socket permission denied")
+	s := newTestStoreWithState(dir, stub, keychainInaccessible, probeErr)
+
+	backend, err := s.Save("host:pat", "tok")
+	var access *StoreAccessError
+	if backend != "" || !errors.As(err, &access) || !errors.Is(err, probeErr) {
+		t.Fatalf("Save() = (%q, %v), want StoreAccessError wrapping probeErr", backend, err)
+	}
+	if _, statErr := os.Stat(s.credentialsPath()); !os.IsNotExist(statErr) {
+		t.Fatalf("Save() created fallback file despite inaccessible probe: %v", statErr)
+	}
+
+	l := s.Lookup("host:pat")
+	if l.Keychain != Failed || !errors.Is(l.KeychainErr, probeErr) || l.File != Miss {
+		t.Fatalf("Lookup() = %+v, want Failed/Miss", l)
+	}
+	if _, err := s.Load("host:pat"); !errors.As(err, &access) || !errors.Is(err, probeErr) {
+		t.Fatalf("Load() error = %v, want StoreAccessError wrapping probeErr", err)
+	}
+
+	// An existing file fallback still satisfies reads while the keychain is inaccessible.
+	if err := s.fileSave("host:pat", "existing-file-secret"); err != nil {
+		t.Fatal(err)
+	}
+	l = s.Lookup("host:pat")
+	if l.Keychain != Failed || l.File != Hit || l.Secret != "existing-file-secret" || l.Err() != nil {
+		t.Fatalf("Lookup() with existing fallback = %+v, want Failed/Hit", l)
+	}
+
+	// Delete still clears the file copy and reports the keychain access failure.
+	delErr := s.Delete("host:pat")
+	if !errors.As(delErr, &access) || !errors.Is(delErr, probeErr) {
+		t.Fatalf("Delete() error = %v, want StoreAccessError wrapping probeErr", delErr)
+	}
+	if _, err := s.fileLoad("host:pat"); !errors.Is(err, ErrSecretNotFound) {
+		t.Fatalf("Delete() did not clear fallback file: %v", err)
+	}
+	if stub.touched {
+		t.Fatal("Store touched backend despite inaccessible probe")
+	}
+}
+
 func TestDeleteRemovesFromBothBackends(t *testing.T) {
 	dir := t.TempDir()
 	stub := newStub(nil)
@@ -221,7 +277,7 @@ func TestStoreUsesItsServiceName(t *testing.T) {
 func TestProbeRunsOncePerSystemStoreOnly(t *testing.T) {
 	calls := 0
 	prev := probeKeychain
-	probeKeychain = func() bool { calls++; return false }
+	probeKeychain = func() (keychainState, error) { calls++; return keychainUnavailable, nil }
 	t.Cleanup(func() { probeKeychain = prev })
 
 	s := NewStore(t.TempDir(), testService)
@@ -240,5 +296,43 @@ func TestProbeRunsOncePerSystemStoreOnly(t *testing.T) {
 	}
 	if calls != 1 || !stub.touched {
 		t.Fatalf("a store over a supplied backend must skip the probe and use the backend (probe calls %d, touched %v)", calls, stub.touched)
+	}
+}
+
+// MockInit and MockInitWithError bypass the OS probe so tests stay
+// deterministic on headless Linux hosts and macOS sandboxes.
+func TestMockInitBypassesPlatformProbe(t *testing.T) {
+	prevProbe := probeKeychain
+	prevMock := mockKeychain.Load()
+	probeCalls := 0
+	probeKeychain = func() (keychainState, error) {
+		probeCalls++
+		return keychainUnavailable, nil
+	}
+	t.Cleanup(func() {
+		probeKeychain = prevProbe
+		mockKeychain.Store(prevMock)
+	})
+
+	MockInit()
+	dir := t.TempDir()
+	s := NewStore(dir, testService)
+	backend, err := s.Save("host:pat", "mock-secret")
+	if err != nil || backend != BackendKeychain {
+		t.Fatalf("Save() with MockInit = (%q, %v), want (%q, nil)", backend, err, BackendKeychain)
+	}
+	if got, err := s.Load("host:pat"); err != nil || got != "mock-secret" {
+		t.Fatalf("Load() with MockInit = (%q, %v), want mock-secret", got, err)
+	}
+
+	injected := errors.New("mock locked")
+	MockInitWithError(injected)
+	s2 := NewStore(t.TempDir(), testService)
+	var access *StoreAccessError
+	if _, err := s2.Save("host:pat", "x"); !errors.As(err, &access) || !errors.Is(err, injected) {
+		t.Fatalf("Save() with MockInitWithError = %v, want StoreAccessError wrapping injected", err)
+	}
+	if probeCalls != 0 {
+		t.Fatalf("platform probe ran %d times despite MockInit", probeCalls)
 	}
 }

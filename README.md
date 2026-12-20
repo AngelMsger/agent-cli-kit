@@ -22,7 +22,7 @@ go get github.com/angelmsger/agent-cli-kit@latest
 | `errors` | Categorized `CLIError`, exit codes, HTTP status mapping and the JSON error envelope agents parse. Also the family's write-outcome rule (`FromWrite`, `WriteSucceeded`), its redirect rule (`WithRedirect`) and its one `READONLY_BLOCKED` wording (`ReadOnlyBlocked`). |
 | `output` | JSON and table rendering, `--fields` projection, the list envelope with pagination and `_notice`. |
 | `transport` | HTTP client with decorators, bounded retries that replay the request body, and optional `--verbose` logging. |
-| `credstore` | Secret storage in the OS keychain with a protected file fallback. Probes macOS for a default keychain first. `Lookup` reports what each backend answered. |
+| `credstore` | Secret storage in the OS keychain with a protected file fallback. Probes macOS for a default keychain and Linux/Unix for an existing D-Bus session and Freedesktop Secret Service collection first. `Lookup` reports what each backend answered. |
 | `auth` | Auth schemes, the `Authorization` header, keychain account keys, and `Resolve`, which finds a secret and returns recovery errors an agent can act on when the sandbox cannot see it. |
 | `config` | Layered settings (flags, environment, `.env`, a YAML file of named contexts, defaults) with the layer that supplied each value, context selection, the atomic file write, team presets (`set-context`), and the context hints. |
 | `cliflags` | Corrects common agent mistakes in argv (`--flag value` vs `--flag=value`, literal `\n` in body flags). |
@@ -251,18 +251,26 @@ and request restored config-directory access before retrying the save.
 After a failed keychain write, a file fallback is safe only when the account
 is explicitly reported missing. If an older value exists or cannot be ruled
 out, `Save` returns `*credstore.StoreAccessError` without writing a fallback.
-Retry with access to the host user environment and an unlocked keychain. This
-also means Linux sessions without a reachable D-Bus/Secret Service can now
-fail to save instead of claiming a login whose credential may later be
-shadowed. A probe that establishes there is no keychain, or an explicitly
-missing account, still permits file storage. Existing fallback reads remain
-available when the keychain cannot be read.
+Retry with access to the host user environment and an unlocked keychain. On
+macOS `credstore` probes for a default keychain first; on Linux and Unix it
+probes for an existing session D-Bus (never invoking `dbus-launch`), an owned
+or activatable `org.freedesktop.secrets` provider, and a `login` or `default`
+collection. Sessions without a Secret Service or collection (such as WSL,
+containers, CI runners, and headless servers) route directly to the `0600` file
+fallback, while configured-but-unreachable session buses, denied D-Bus access,
+and locked existing keychains continue to return `*credstore.StoreAccessError`.
+Existing fallback reads remain available when the keychain cannot be read.
 
 `Delete` attempts both backends and reports failures instead of claiming
 logout succeeded. Missing accounts remain a successful, idempotent deletion;
 other backend failures may leave credentials usable. Callers should preserve
 that uncertainty and offer a host-access retry. Neither save nor delete errors
 echo raw keychain diagnostics, which might contain credential material.
+
+In tests that call `credstore.NewStore`, use `credstore.MockInit()` or
+`credstore.MockInitWithError(err)` (rather than calling `keyring.MockInit()`
+directly) so the in-memory mock bypasses platform availability probes on
+headless Linux hosts and macOS sandboxes alike.
 
 ## Versioning
 
@@ -280,8 +288,9 @@ go vet ./...
 go test ./...
 ```
 
-CI runs the tests on Linux, macOS and Windows. macOS is the only place the
-keychain probe runs for real.
+CI runs the tests on Linux, macOS and Windows; Linux exercises the D-Bus Secret
+Service probe against an isolated `dbus-daemon`, and macOS exercises the
+default-keychain probe.
 
 ## License
 

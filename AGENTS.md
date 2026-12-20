@@ -70,9 +70,14 @@ backend cursor replay. Keep distinct behavior assertions when consolidating test
   reads whatever its method; never mark one that can change state. Retry
   requests with bodies only when they are replayable.
 - Credential save success must not hide an older credential in another backend.
-  An inaccessible keychain is not evidence that its account is missing. Report
-  partial saves and failed deletes honestly, preserve absent-account deletion
-  idempotence, and never echo raw backend diagnostics containing secrets.
+  An inaccessible keychain is not evidence that its account is missing. On Linux
+  and Unix, `credstore` probes for an existing session D-Bus (never spawning
+  `dbus-launch`) and a Freedesktop Secret Service `login` or `default`
+  collection before routing to the `0600` fallback file; an unreachable
+  configured bus or denied Secret Service remains `*credstore.StoreAccessError`.
+  Report partial saves and failed deletes honestly, preserve absent-account
+  deletion idempotence, and never echo raw backend diagnostics containing
+  secrets.
 
 ## Before you push
 
@@ -81,12 +86,14 @@ gofmt -l .
 go vet ./...
 GOOS=darwin go vet ./...
 GOOS=windows go vet ./...
+GOOS=freebsd CGO_ENABLED=0 go vet ./...
 go test ./...
 go mod tidy
 ```
 
-`credstore` has macOS and Windows code paths; vet both before pushing, since
-Linux tests do not compile them.
+`credstore` has Linux/Unix D-Bus, macOS, Windows, and unsupported-platform code
+paths; vet all four before pushing, since Linux tests do not compile the other
+build tags.
 
 ## Releasing
 
