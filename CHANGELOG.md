@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-20
+
+### Added
+
+- `credstore`: `MockInit` and `MockInitWithError` replace the system keyring
+  with `go-keyring`'s in-memory mock and bypass the OS availability probe for
+  stores created by `NewStore`, keeping CLI tests deterministic on headless
+  Linux hosts and macOS sandboxes without a default keychain.
+
+### Fixed
+
+- `credstore`: probe Linux and Unix sessions for an existing session D-Bus
+  (without invoking `dbus-launch`), an owned or activatable
+  `org.freedesktop.secrets` provider, and a `login` or `default` collection
+  before attempting the OS keyring. Headless Linux hosts, WSL (with or without
+  systemd), containers, CI runners, and hosts without a Secret Service
+  collection now route cleanly to the `0600` file fallback on `Save`, `Load`,
+  `Lookup`, and `Delete` instead of failing with `StoreAccessError`
+  (`CREDENTIAL_SAVE_FAILED` / `CREDENTIAL_STORE_INACCESSIBLE`). Configured but
+  unreachable session buses, denied D-Bus access, and locked existing keychains
+  still fail closed with `*credstore.StoreAccessError` so older keychain
+  credentials are never silently shadowed. Unsupported OS targets where
+  `go-keyring` has no native backend also route directly to the file fallback.
+
 ## [0.9.1] - 2026-11-29
 
 ### Added

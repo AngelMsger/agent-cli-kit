@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 
 	"github.com/zalando/go-keyring"
 )
@@ -26,6 +27,44 @@ const CredentialsFileName = "credentials"
 
 // ErrSecretNotFound is returned by a Store when no secret exists for an account.
 var ErrSecretNotFound = errors.New("secret not found")
+
+// keychainState classifies whether the host OS keychain should be attempted.
+type keychainState int
+
+const (
+	// keychainAvailable means the host exposes an OS keychain that Store
+	// should attempt directly.
+	keychainAvailable keychainState = iota
+	// keychainUnavailable means this host/session has no OS keychain (for
+	// example, no macOS default keychain, or a Linux session without a
+	// Freedesktop Secret Service or login/default collection), so Store routes
+	// straight to the protected file fallback.
+	keychainUnavailable
+	// keychainInaccessible means the host appears to configure an OS keychain
+	// or D-Bus session, but probing it failed (for example, sandbox-denied
+	// socket access). Store refuses ambiguous fallback and reports a
+	// StoreAccessError instead.
+	keychainInaccessible
+)
+
+var mockKeychain atomic.Bool
+
+// MockInit replaces the system keyring with an in-memory mock for tests and
+// bypasses the OS keychain availability probe for stores created by NewStore.
+// Unlike calling keyring.MockInit directly, this keeps tests deterministic on
+// headless Linux hosts and macOS sandboxes where no OS keychain is present.
+func MockInit() {
+	mockKeychain.Store(true)
+	keyring.MockInit()
+}
+
+// MockInitWithError replaces the system keyring with a mock that fails every
+// operation with err and bypasses the OS keychain availability probe for stores
+// created by NewStore.
+func MockInitWithError(err error) {
+	mockKeychain.Store(true)
+	keyring.MockInitWithError(err)
+}
 
 // StoreAccessError means a credential-store operation could not complete
 // safely. It is distinct from ErrSecretNotFound: an inaccessible store is not
@@ -83,12 +122,14 @@ type Store struct {
 	service string // keychain service name, usually the CLI's binary name
 	keyring Backend
 
-	// probe reports whether the OS keychain is worth attempting; see
-	// useKeychain. Its answer is cached per store because it depends on HOME.
-	// nil means always attempt the backend.
-	probe     func() bool
-	probeOnce sync.Once
-	probeOK   bool
+	// probe reports whether the OS keychain is available, absent, or
+	// inaccessible; see checkKeychain. Its answer is cached per store because
+	// it depends on host session state (HOME, D-Bus). nil means always attempt
+	// the backend.
+	probe      func() (keychainState, error)
+	probeOnce  sync.Once
+	probeState keychainState
+	probeErr   error
 }
 
 // Backend names reported by Save.
@@ -101,28 +142,34 @@ const (
 // service, with its file fallback in dir.
 func NewStore(dir, service string) *Store {
 	s := NewStoreWithBackend(dir, service, systemKeyring{})
-	s.probe = probeKeychain
+	s.probe = func() (keychainState, error) {
+		if mockKeychain.Load() {
+			return keychainAvailable, nil
+		}
+		return probeKeychain()
+	}
 	return s
 }
 
 // NewStoreWithBackend returns a Store using the supplied keychain backend. It
-// skips the macOS availability probe and always attempts b, because the probe
+// skips the OS availability probe and always attempts b, because the probe
 // guards the system keychain only; tests rely on this to behave the same on
 // every OS.
 func NewStoreWithBackend(dir, service string, b Backend) *Store {
 	return &Store{dir: dir, service: service, keyring: b}
 }
 
-// useKeychain reports whether the keychain is worth attempting at all. On macOS
-// a missing default keychain must be detected BEFORE the write, because the
-// write itself raises a destructive system dialog rather than an error — see
-// probeKeychain in available_darwin.go.
-func (s *Store) useKeychain() bool {
+// checkKeychain reports whether the OS keychain is available, absent, or
+// inaccessible. On macOS a missing default keychain must be detected BEFORE the
+// write to avoid a destructive system dialog (available_darwin.go). On Linux
+// and Unix it detects sessions without a Freedesktop Secret Service or
+// login/default collection without spawning dbus-launch (available_unix.go).
+func (s *Store) checkKeychain() (keychainState, error) {
 	if s.probe == nil {
-		return true
+		return keychainAvailable, nil
 	}
-	s.probeOnce.Do(func() { s.probeOK = s.probe() })
-	return s.probeOK
+	s.probeOnce.Do(func() { s.probeState, s.probeErr = s.probe() })
+	return s.probeState, s.probeErr
 }
 
 // Save stores secret for account and returns the backend that accepted it.
@@ -132,7 +179,11 @@ func (s *Store) useKeychain() bool {
 // non-empty backend together with an error means persistence reached that
 // backend but did not complete; callers must check both return values.
 func (s *Store) Save(account, secret string) (string, error) {
-	if s.useKeychain() {
+	state, probeErr := s.checkKeychain()
+	switch state {
+	case keychainInaccessible:
+		return "", &StoreAccessError{Backend: BackendKeychain, Err: probeErr}
+	case keychainAvailable:
 		setErr := s.keyring.Set(s.service, account, secret)
 		if setErr == nil {
 			// A later keychain outage must not expose an older file credential.
@@ -165,7 +216,11 @@ func (s *Store) Load(account string) (string, error) {
 // are not an error.
 func (s *Store) Delete(account string) error {
 	var keychainErr error
-	if s.useKeychain() {
+	state, probeErr := s.checkKeychain()
+	switch state {
+	case keychainInaccessible:
+		keychainErr = &StoreAccessError{Backend: BackendKeychain, Err: probeErr}
+	case keychainAvailable:
 		if err := s.keyring.Delete(s.service, account); err != nil && !secretMissing(err) {
 			// Backend errors may include request data. Report the operation and
 			// recovery without echoing credential material supplied by a backend.
