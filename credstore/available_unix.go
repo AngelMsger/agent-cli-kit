@@ -22,6 +22,7 @@ const (
 	secretServiceInterface = "org.freedesktop.Secret.Service"
 	loginCollectionPath    = dbus.ObjectPath("/org/freedesktop/secrets/collection/login")
 	dbusServiceUnknown     = "org.freedesktop.DBus.Error.ServiceUnknown"
+	dbusUnknownMethod      = "org.freedesktop.DBus.Error.UnknownMethod"
 	dbusProbeTimeout       = 3 * time.Second
 )
 
@@ -87,24 +88,36 @@ func probeUnixKeychain() (keychainState, error) {
 	svc := conn.Object(secretServiceName, secretServicePath)
 
 	var alias dbus.ObjectPath
-	if err := svc.CallWithContext(ctx, secretServiceInterface+".ReadAlias", 0, "default").Store(&alias); err != nil {
-		if isDBusServiceUnknown(err) {
+	aliasErr := svc.CallWithContext(ctx, secretServiceInterface+".ReadAlias", 0, "default").Store(&alias)
+	if aliasErr != nil {
+		if isDBusError(aliasErr, dbusServiceUnknown) {
 			return keychainUnavailable, nil
 		}
-		return keychainInaccessible, err
-	}
-	if alias != "" && alias != "/" {
-		return keychainAvailable, nil
+		// Some providers expose login directly and do not implement ReadAlias.
+		if !isDBusError(aliasErr, dbusUnknownMethod) {
+			return keychainInaccessible, aliasErr
+		}
+	} else if !alias.IsValid() {
+		return keychainInaccessible, errors.New("invalid Secret Service default alias")
 	}
 
+	// go-keyring checks Collections even with a default alias and expects
+	// an array of object paths. A malformed reply cannot establish absence.
 	var prop dbus.Variant
 	if err := svc.CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", 0, secretServiceInterface, "Collections").Store(&prop); err != nil {
-		if isDBusServiceUnknown(err) {
-			return keychainUnavailable, nil
-		}
 		return keychainInaccessible, err
 	}
-	if paths, ok := prop.Value().([]dbus.ObjectPath); ok && slices.Contains(paths, loginCollectionPath) {
+	paths, ok := prop.Value().([]dbus.ObjectPath)
+	if !ok {
+		return keychainInaccessible, errors.New("invalid Secret Service Collections property")
+	}
+	if slices.Contains(paths, loginCollectionPath) {
+		return keychainAvailable, nil
+	}
+	if aliasErr != nil {
+		return keychainInaccessible, aliasErr
+	}
+	if alias != "/" {
 		return keychainAvailable, nil
 	}
 	return keychainUnavailable, nil
@@ -145,7 +158,7 @@ func sessionBusAddress() (string, bool, error) {
 	return "", false, nil
 }
 
-func isDBusServiceUnknown(err error) bool {
+func isDBusError(err error, name string) bool {
 	var de dbus.Error
-	return errors.As(err, &de) && de.Name == dbusServiceUnknown
+	return errors.As(err, &de) && de.Name == name
 }

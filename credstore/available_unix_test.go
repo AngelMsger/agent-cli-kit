@@ -84,7 +84,7 @@ func (f *fakeSecretService) ReadAlias(name string) (dbus.ObjectPath, *dbus.Error
 	return "/", nil
 }
 
-func exportFakeSecretService(t *testing.T, addr string, alias dbus.ObjectPath, collections []dbus.ObjectPath, aliasErr *dbus.Error) {
+func exportFakeSecretService(t *testing.T, addr string, alias dbus.ObjectPath, collections any, aliasErr *dbus.Error) {
 	t.Helper()
 	conn, err := dbus.Connect(addr)
 	if err != nil {
@@ -174,10 +174,16 @@ func TestUnixProbeSecretServiceCollections(t *testing.T) {
 	cases := []struct {
 		name        string
 		alias       dbus.ObjectPath
-		collections []dbus.ObjectPath
+		collections any
 		aliasErr    *dbus.Error
 		want        keychainState
 	}{
+		{
+			name:        "no collections",
+			alias:       "/",
+			collections: []dbus.ObjectPath{},
+			want:        keychainUnavailable,
+		},
 		{
 			name:        "no login or default collection",
 			alias:       "/",
@@ -197,10 +203,35 @@ func TestUnixProbeSecretServiceCollections(t *testing.T) {
 			want:        keychainAvailable,
 		},
 		{
-			name:     "access denied by D-Bus policy",
-			alias:    "/",
-			aliasErr: dbus.NewError("org.freedesktop.DBus.Error.AccessDenied", []any{"denied"}),
-			want:     keychainInaccessible,
+			name:        "login collection without ReadAlias",
+			aliasErr:    dbus.NewError("org.freedesktop.DBus.Error.UnknownMethod", nil),
+			collections: []dbus.ObjectPath{loginCollectionPath},
+			want:        keychainAvailable,
+		},
+		{
+			name:        "unknown default without login",
+			aliasErr:    dbus.NewError("org.freedesktop.DBus.Error.UnknownMethod", nil),
+			collections: []dbus.ObjectPath{},
+			want:        keychainInaccessible,
+		},
+		{
+			name:        "invalid collection type",
+			alias:       "/",
+			collections: []string{string(loginCollectionPath)},
+			want:        keychainInaccessible,
+		},
+		{
+			name:        "invalid collection type despite default alias",
+			alias:       loginCollectionPath,
+			collections: []string{string(loginCollectionPath)},
+			want:        keychainInaccessible,
+		},
+		{
+			name:        "access denied by D-Bus policy",
+			alias:       "/",
+			collections: []dbus.ObjectPath{loginCollectionPath},
+			aliasErr:    dbus.NewError("org.freedesktop.DBus.Error.AccessDenied", []any{"denied"}),
+			want:        keychainInaccessible,
 		},
 	}
 
@@ -218,6 +249,27 @@ func TestUnixProbeSecretServiceCollections(t *testing.T) {
 			}
 			if (state == keychainInaccessible) != (err != nil) {
 				t.Fatalf("state=%v err=%v", state, err)
+			}
+			s := NewStore(t.TempDir(), testService)
+			switch state {
+			case keychainUnavailable:
+				if backend, err := s.Save("account", "token"); backend != BackendFile || err != nil {
+					t.Fatalf("headless save: %q, %v", backend, err)
+				}
+				if got, err := NewStore(s.dir, testService).Load("account"); got != "token" || err != nil {
+					t.Fatal("fresh session could not read fallback")
+				}
+				if err := NewStore(s.dir, testService).Delete("account"); err != nil {
+					t.Fatal(err)
+				}
+			case keychainInaccessible:
+				var access *StoreAccessError
+				if backend, err := s.Save("account", "token"); backend != "" || !errors.As(err, &access) {
+					t.Fatalf("ambiguous probe allowed save: %q, %v", backend, err)
+				}
+				if _, err := os.Stat(s.credentialsPath()); !os.IsNotExist(err) {
+					t.Fatalf("unexpected file fallback: %v", err)
+				}
 			}
 		})
 	}

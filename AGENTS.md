@@ -75,6 +75,9 @@ backend cursor replay. Keep distinct behavior assertions when consolidating test
   `dbus-launch`) and a Freedesktop Secret Service `login` or `default`
   collection before routing to the `0600` fallback file; an unreachable
   configured bus or denied Secret Service remains `*credstore.StoreAccessError`.
+  Preserve per-account keychain markers across sessions. Only a confirmed
+  deletion or absence permits clearing one. Keep fresh headless file access
+  working and test replacement of an existing file with broad permissions.
   Report partial saves and failed deletes honestly, preserve absent-account
   deletion idempotence, and never echo raw backend diagnostics containing
   secrets.

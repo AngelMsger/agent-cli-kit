@@ -336,3 +336,75 @@ func TestMockInitBypassesPlatformProbe(t *testing.T) {
 		t.Fatalf("platform probe ran %d times despite MockInit", probeCalls)
 	}
 }
+
+func TestFallbackReplacesWideFilePrivately(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows uses DPAPI")
+	}
+	s := newTestStore(t.TempDir(), newStub(nil), false)
+	if err := s.fileSave("other", "keep"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(s.credentialsPath(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(s.credentialsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if backend, err := s.Save("account", "token"); backend != BackendFile || err != nil {
+		t.Fatalf("save = %q, %v", backend, err)
+	}
+	after, err := os.Stat(s.credentialsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(before, after) || after.Mode().Perm() != 0o600 {
+		t.Fatalf("expected private replacement, got %v", after.Mode())
+	}
+	if got, err := s.Load("other"); err != nil || got != "keep" {
+		t.Fatal("lost other account")
+	}
+}
+
+func TestFallbackRejectsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	s := newTestStore(dir, newStub(nil), false)
+	target := filepath.Join(dir, "other")
+	if err := os.WriteFile(target, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, s.credentialsPath()); err != nil {
+		t.Skip(err)
+	}
+	if _, err := s.Save("account", "token"); err == nil {
+		t.Fatal("saved via a symlink")
+	}
+	var access *StoreAccessError
+	if _, err := s.Load("account"); !errors.As(err, &access) {
+		t.Fatalf("load = %v", err)
+	}
+	if err := s.Delete("account"); err == nil {
+		t.Fatal("deleted via a symlink")
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != "{}" {
+		t.Fatal("symlink target changed")
+	}
+}
+
+func TestFallbackRejectsNullMapWithoutOverwritingIt(t *testing.T) {
+	s := newTestStore(t.TempDir(), newStub(nil), false)
+	data, err := encodeCredentialFile([]byte("null"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.credentialsPath(), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Save("account", "secret"); err == nil {
+		t.Fatal("accepted a null credential map")
+	}
+	if got, err := os.ReadFile(s.credentialsPath()); err != nil || string(got) != string(data) {
+		t.Fatal("invalid credential file was overwritten")
+	}
+}

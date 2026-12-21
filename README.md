@@ -255,11 +255,26 @@ Retry with access to the host user environment and an unlocked keychain. On
 macOS `credstore` probes for a default keychain first; on Linux and Unix it
 probes for an existing session D-Bus (never invoking `dbus-launch`), an owned
 or activatable `org.freedesktop.secrets` provider, and a `login` or `default`
-collection. Sessions without a Secret Service or collection (such as WSL,
-containers, CI runners, and headless servers) route directly to the `0600` file
-fallback, while configured-but-unreachable session buses, denied D-Bus access,
-and locked existing keychains continue to return `*credstore.StoreAccessError`.
-Existing fallback reads remain available when the keychain cannot be read.
+collection. An explicit `login` works when the provider lacks `ReadAlias`.
+An unreadable or malformed collection list, denied bus access and locked
+keychains prevent an ambiguous save. Existing file copies remain readable.
+
+Fresh headless accounts can save, load and delete through the file alone.
+The store writes a private temporary file beside `credentials` and renames
+it into place. This restores mode `0600` on Unix even after a permissions
+change. Symlinks and non-regular files are rejected. Windows retains DPAPI.
+
+Before a keychain write, the store creates an empty `.keychain-<digest>`
+marker in the configuration directory. The digest identifies the service
+and account. Keep these markers with the configuration when sharing it.
+A session without access to that keychain returns `*credstore.StoreAccessError`
+on replacement and deletion until the host confirms removal or absence.
+Retry in the original user session with the keychain unlocked.
+
+Older installations have no markers. A headless save or deletion for an
+unmarked account covers only the fallback file. To migrate, save the
+credential once in the original keychain session, or log out there to
+remove it. Read-only operations leave the directory unchanged.
 
 `Delete` attempts both backends and reports failures instead of claiming
 logout succeeded. Missing accounts remain a successful, idempotent deletion;

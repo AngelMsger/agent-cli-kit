@@ -64,7 +64,7 @@ func (l Lookup) Err() error {
 // and then the file, and reports what each backend answered.
 func (s *Store) Lookup(account string) Lookup {
 	var l Lookup
-	state, probeErr := s.checkKeychain()
+	state, probeErr := s.keychainFor(account)
 	switch state {
 	case keychainUnavailable:
 		l.Keychain = Skipped

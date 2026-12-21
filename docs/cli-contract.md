@@ -99,7 +99,11 @@ release authorization, and long-form architecture guides stay in
   D-Bus session with a Freedesktop Secret Service `login` or `default`
   collection before falling back to the `0600` credentials file, while still
   surfacing `*credstore.StoreAccessError` when a configured bus or keychain is
-  blocked. Tests that run against `credstore.NewStore` should call
+  blocked. Keep the empty keychain markers with the config directory. A
+  missing provider cannot confirm replacement or deletion of a marked
+  account. Retry in the original keychain session. For older unmarked
+  accounts, a headless operation covers only the file.
+  Tests that run against `credstore.NewStore` should call
   `credstore.MockInit` / `credstore.MockInitWithError` (or supply a `Backend`
   via `credstore.NewStoreWithBackend`) so they bypass platform availability
   probes deterministically.
