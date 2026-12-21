@@ -235,9 +235,12 @@ func TestUnixProbeSecretServiceCollections(t *testing.T) {
 		},
 	}
 
-	for _, tc := range cases {
+	// Keep subtest names out of the Unix socket path. Long names can
+	// exceed the platform limit before dbus-daemon even starts.
+	socketDir := t.TempDir()
+	for i, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			sock := filepath.Join(t.TempDir(), "bus")
+			sock := filepath.Join(socketDir, fmt.Sprintf("bus-%d", i))
 			addr := startSessionBus(t, sock)
 			exportFakeSecretService(t, addr, tc.alias, tc.collections, tc.aliasErr)
 			t.Setenv("DBUS_SESSION_BUS_ADDRESS", addr)
