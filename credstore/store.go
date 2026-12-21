@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -179,11 +180,14 @@ func (s *Store) checkKeychain() (keychainState, error) {
 // non-empty backend together with an error means persistence reached that
 // backend but did not complete; callers must check both return values.
 func (s *Store) Save(account, secret string) (string, error) {
-	state, probeErr := s.checkKeychain()
+	state, probeErr := s.keychainFor(account)
 	switch state {
 	case keychainInaccessible:
 		return "", &StoreAccessError{Backend: BackendKeychain, Err: probeErr}
 	case keychainAvailable:
+		if err := s.markKeychain(account); err != nil {
+			return "", &StoreAccessError{Backend: BackendFile, Err: err}
+		}
 		setErr := s.keyring.Set(s.service, account, secret)
 		if setErr == nil {
 			// A later keychain outage must not expose an older file credential.
@@ -197,6 +201,9 @@ func (s *Store) Save(account, secret string) (string, error) {
 		// when a fresh Load could prefer that older value after recovery.
 		if _, err := s.keyring.Get(s.service, account); !secretMissing(err) {
 			return "", &StoreAccessError{Backend: BackendKeychain, Err: errors.Join(setErr, err)}
+		}
+		if err := s.clearKeychainMarker(account); err != nil {
+			return "", &StoreAccessError{Backend: BackendFile, Err: err}
 		}
 	}
 	if err := s.fileSave(account, secret); err != nil {
@@ -216,7 +223,7 @@ func (s *Store) Load(account string) (string, error) {
 // are not an error.
 func (s *Store) Delete(account string) error {
 	var keychainErr error
-	state, probeErr := s.checkKeychain()
+	state, probeErr := s.keychainFor(account)
 	switch state {
 	case keychainInaccessible:
 		keychainErr = &StoreAccessError{Backend: BackendKeychain, Err: probeErr}
@@ -225,6 +232,8 @@ func (s *Store) Delete(account string) error {
 			// Backend errors may include request data. Report the operation and
 			// recovery without echoing credential material supplied by a backend.
 			keychainErr = &StoreAccessError{Backend: BackendKeychain, Err: err}
+		} else if err := s.clearKeychainMarker(account); err != nil {
+			keychainErr = &StoreAccessError{Backend: BackendFile, Err: err}
 		}
 	}
 	return errors.Join(keychainErr, s.fileDelete(account))
@@ -238,12 +247,37 @@ func (s *Store) credentialsPath() string {
 	return filepath.Join(s.dir, CredentialsFileName)
 }
 
+func regularFileInfo(path string) (os.FileInfo, error) {
+	info, err := os.Lstat(path)
+	if err == nil && !info.Mode().IsRegular() {
+		return nil, &os.PathError{Op: "lstat", Path: path, Err: errors.New("expected a regular file")}
+	}
+	return info, err
+}
+
 func (s *Store) fileReadAll() (map[string]string, error) {
-	raw, err := os.ReadFile(s.credentialsPath())
+	path := s.credentialsPath()
+	before, err := regularFileInfo(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return map[string]string{}, nil
 		}
+		return nil, err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(before, info) {
+		return nil, errors.New("credential file changed while opening")
+	}
+	raw, err := io.ReadAll(f)
+	if err != nil {
 		return nil, err
 	}
 	m := map[string]string{}
@@ -254,6 +288,9 @@ func (s *Store) fileReadAll() (map[string]string, error) {
 		}
 		if err := json.Unmarshal(decoded, &m); err != nil {
 			return nil, err
+		}
+		if m == nil {
+			return nil, errors.New("expected a credential map")
 		}
 	}
 	return m, nil
@@ -271,7 +308,25 @@ func (s *Store) fileWriteAll(m map[string]string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(s.credentialsPath(), encoded, 0o600)
+	// Writing in place would preserve overly broad permissions and expose
+	// partial writes. Publish a private file only after closing it successfully.
+	tmp, err := os.CreateTemp(s.dir, ".credentials-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(encoded); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), s.credentialsPath())
 }
 
 func (s *Store) fileSave(account, secret string) error {

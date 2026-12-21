@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-21
+
+### Fixed
+
+- `credstore` records keychain writes per service and account. A session
+  sharing that directory now reports `StoreAccessError` if it cannot reach
+  the recorded keychain to replace or delete a credential. Headless accounts
+  without keychain history still use the fallback directly.
+- Accept a Secret Service `login` collection when `ReadAlias` is unsupported.
+  Reject malformed collection lists before handing them to the keyring.
+- Replace fallback files through a private temporary file, restoring mode
+  `0600` on Unix even if the previous file was more permissive. Refuse
+  symlinks, non-regular files and invalid credential maps.
+
 ## [0.10.0] - 2026-12-20
 
 ### Added
